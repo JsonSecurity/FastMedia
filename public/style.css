@@ -7,7 +7,6 @@
     --bg-main: #23262e;
     --bg-surface: #2d313b;
     --bg-card: #353a46;
-    --bg-card-hover: #3e4452;
     --border-soft: rgba(255, 255, 255, 0.08);
     --purple: #9b6dff;
     --purple-hover: #ad85ff;
@@ -91,7 +90,6 @@ body {
     font-weight: 600;
     font-size: 14px;
     cursor: pointer;
-    transition: background 0.15s;
 }
 
 .btn-purple:hover {
@@ -109,7 +107,7 @@ body {
     cursor: pointer;
 }
 
-/* Barra de filtros deslizable en móvil */
+/* Filtros */
 .chips-bar {
     display: flex;
     gap: 8px;
@@ -179,7 +177,6 @@ main {
     display: flex;
     flex-direction: column;
     position: relative;
-    transition: transform 0.15s, border-color 0.15s;
 }
 
 .tarjeta.es-favorito {
@@ -191,7 +188,7 @@ main {
     position: relative;
     width: 100%;
     aspect-ratio: 16 / 10;
-    background: #1f2229;
+    background: linear-gradient(135deg, #252831 0%, #1c1f26 100%);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -206,11 +203,20 @@ main {
     display: block;
 }
 
+.thumb-video {
+    opacity: 0;
+    transition: opacity 0.18s ease-out;
+}
+
+.thumb-video.loaded {
+    opacity: 1;
+}
+
 .badge-tipo {
     position: absolute;
     left: 7px;
     top: 7px;
-    background: rgba(25, 27, 33, 0.75);
+    background: rgba(25, 27, 33, 0.78);
     color: #e5e7eb;
     font-size: 10px;
     font-weight: 700;
@@ -221,15 +227,15 @@ main {
 
 .play-overlay {
     position: absolute;
-    width: 38px;
-    height: 38px;
+    width: 36px;
+    height: 36px;
     border-radius: 50%;
     background: rgba(155, 109, 255, 0.88);
     color: #fff;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 15px;
+    font-size: 14px;
     pointer-events: none;
     box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
 }
@@ -242,7 +248,7 @@ main {
     height: 32px;
     border: none;
     border-radius: 50%;
-    background: rgba(30, 33, 40, 0.75);
+    background: rgba(30, 33, 40, 0.78);
     color: #cbd5e1;
     font-size: 16px;
     cursor: pointer;
@@ -318,8 +324,8 @@ main {
 .viewer-topbar {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 10px 12px;
+    gap: 6px;
+    padding: 8px 10px;
     background: #1d2027;
     border-bottom: 1px solid var(--border-soft);
     flex-shrink: 0;
@@ -340,7 +346,7 @@ main {
 
 .viewer-title {
     display: block;
-    font-size: 13px;
+    font-size: 12.5px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -349,17 +355,17 @@ main {
 .viewer-actions {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
 }
 
 .viewer-btn {
     border: none;
     background: var(--bg-card);
     color: #fff;
-    width: 36px;
-    height: 36px;
-    border-radius: 9px;
-    font-size: 16px;
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    font-size: 15px;
     cursor: pointer;
     flex-shrink: 0;
 }
@@ -372,10 +378,10 @@ main {
     border: 1px solid var(--border-soft);
     background: var(--bg-card);
     color: var(--text-muted);
-    height: 36px;
-    padding: 0 11px;
-    border-radius: 9px;
-    font-size: 12px;
+    height: 34px;
+    padding: 0 9px;
+    border-radius: 8px;
+    font-size: 11.5px;
     font-weight: 700;
     cursor: pointer;
     white-space: nowrap;
@@ -441,7 +447,7 @@ main {
 
 @media (max-width: 600px) {
     .nav-arrow {
-        width: 32px;
+        width: 30px;
         height: 44px;
         font-size: 22px;
         opacity: 0.65;
