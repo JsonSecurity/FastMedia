@@ -1,8 +1,7 @@
 {
   "puerto": 8000,
-  "videos_por_pagina": 5,
+  "videos_por_pagina": 30,
   "carpetas_de_videos": [
-    "/data/data/com.termux/files/home/Resultados/midias/public",
-    "/data/data/com.termux/files/home/Resultados/midias/public/favorites"
+    "/data/data/com.termux/files/home/Resultados/midias/public"
   ]
 }
