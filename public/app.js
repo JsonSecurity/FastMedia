@@ -1,5 +1,5 @@
-let currentMode = 'normal'; // 'normal' | 'favorites' | 'trash'
-let currentType = 'all';    // 'all' | 'video' | 'image'
+let currentMode = 'normal';
+let currentType = 'all';
 let rutaActual = '';
 let historialRutas = [];
 
@@ -7,11 +7,14 @@ let paginaActual = 1;
 let cargando = false;
 let hayMas = true;
 
-// Lista de medios reproducibles actualmente cargados (videos + imágenes)
 let playlist = [];
 let indiceActual = -1;
 let visorAbierto = false;
-let autoPasar = localStorage.getItem('fastmedia_autopasar') !== '0';
+let cambiosEnVisor = false;
+
+// Bucle activado por defecto
+let bucleActivo = localStorage.getItem('fastmedia_bucle') !== '0';
+let autoPasar = !bucleActivo && localStorage.getItem('fastmedia_autopasar_v2') === '1';
 let fillScreen = false;
 
 const svgCarpeta = `<svg viewBox="0 0 24 24" class="icono-carpeta"><path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg>`;
@@ -24,39 +27,32 @@ const mediaTrack = document.getElementById('mediaTrack');
 const swipeHint = document.getElementById('swipeHint');
 
 // ================================
-// GENERADOR DE MINIATURAS DE VIDEO (1 POR 1, CERO SATURACIÓN)
+// RESPALDO DE MINIATURAS EN NAVEGADOR + SUBIDA AL CACHÉ DEL SERVIDOR
+// (Solo actúa cuando un video aún no tiene caché y no está FFmpeg)
 // ================================
-const thumbCache = new Map();
 const thumbQueue = [];
 let generandoThumb = false;
-const thumbVideo = document.createElement('video');
-thumbVideo.muted = true;
-thumbVideo.playsInline = true;
-thumbVideo.preload = 'metadata';
+
+const extractorVideo = document.createElement('video');
+extractorVideo.muted = true;
+extractorVideo.playsInline = true;
+extractorVideo.setAttribute('muted', '');
+extractorVideo.setAttribute('playsinline', '');
+extractorVideo.preload = 'auto';
+extractorVideo.style.cssText = 'position:fixed;right:0;bottom:0;width:2px;height:2px;opacity:0.01;pointer-events:none;z-index:-1;';
+document.body.appendChild(extractorVideo);
+
 const thumbCanvas = document.createElement('canvas');
 
-const thumbObserver = new IntersectionObserver((entries) => {
-    entries.forEach(entry => {
-        if (!entry.isIntersecting) return;
-        const img = entry.target;
-        thumbObserver.unobserve(img);
-        const mediaUrl = img.dataset.videoThumb;
-        if (!mediaUrl) return;
+function encolarExtraccionCliente(img, item) {
+    thumbQueue.push({ img, item });
+    procesarColaThumbs();
+}
 
-        if (thumbCache.has(mediaUrl)) {
-            img.src = thumbCache.get(mediaUrl);
-            img.classList.remove('hidden');
-            return;
-        }
-        thumbQueue.push({ img, mediaUrl });
-        procesarColaThumbs();
-    });
-}, { root: mainScroll, rootMargin: '150px' });
-
-function abortarThumbActual() {
-    thumbVideo.pause();
-    thumbVideo.removeAttribute('src');
-    thumbVideo.load();
+function abortarExtractorCliente() {
+    extractorVideo.pause();
+    extractorVideo.removeAttribute('src');
+    extractorVideo.load();
 }
 
 function procesarColaThumbs() {
@@ -69,54 +65,85 @@ function procesarColaThumbs() {
     }
 
     generandoThumb = true;
+    const mediaUrl = construirUrlMedia(tarea.item);
+    const uploadCacheUrl = construirUrlUploadThumb(tarea.item);
+    let finalizado = false;
 
-    const finalizar = (dataUrl) => {
-        thumbVideo.onloadedmetadata = null;
-        thumbVideo.onseeked = null;
-        thumbVideo.onerror = null;
+    const terminar = (blob) => {
+        if (finalizado) return;
+        finalizado = true;
         clearTimeout(timer);
-        abortarThumbActual();
+        extractorVideo.onloadeddata = null;
+        extractorVideo.onseeked = null;
+        extractorVideo.onerror = null;
+        abortarExtractorCliente();
 
-        if (dataUrl) {
-            thumbCache.set(tarea.mediaUrl, dataUrl);
-            tarea.img.src = dataUrl;
-            tarea.img.classList.remove('hidden');
+        if (blob && blob.size > 400) {
+            tarea.img.src = URL.createObjectURL(blob);
+            tarea.img.classList.add('loaded');
+            // Guardar en el caché del servidor para que la próxima vez cargue en 1 ms
+            fetch(uploadCacheUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'image/jpeg' },
+                body: blob
+            }).catch(() => {});
         }
+
         generandoThumb = false;
-        setTimeout(procesarColaThumbs, 30);
+        setTimeout(procesarColaThumbs, 25);
     };
 
-    const timer = setTimeout(() => finalizar(null), 2500);
-
-    thumbVideo.onerror = () => finalizar(null);
-    thumbVideo.onloadedmetadata = () => {
-        const target = Math.min(0.6, (thumbVideo.duration || 1) * 0.2);
-        thumbVideo.currentTime = target;
+    const capturarFrame = () => {
+        requestAnimationFrame(() => {
+            try {
+                const vw = extractorVideo.videoWidth || 320;
+                const vh = extractorVideo.videoHeight || 180;
+                const w = 320;
+                const h = Math.max(120, Math.round((vh / vw) * w));
+                thumbCanvas.width = w;
+                thumbCanvas.height = h;
+                thumbCanvas.getContext('2d').drawImage(extractorVideo, 0, 0, w, h);
+                thumbCanvas.toBlob((blob) => terminar(blob), 'image/jpeg', 0.72);
+            } catch {
+                terminar(null);
+            }
+        });
     };
-    thumbVideo.onseeked = () => {
-        try {
-            const vw = thumbVideo.videoWidth || 320;
-            const vh = thumbVideo.videoHeight || 180;
-            const w = 320;
-            const h = Math.max(120, Math.round((vh / vw) * w));
-            thumbCanvas.width = w;
-            thumbCanvas.height = h;
-            thumbCanvas.getContext('2d').drawImage(thumbVideo, 0, 0, w, h);
-            finalizar(thumbCanvas.toDataURL('image/jpeg', 0.68));
-        } catch {
-            finalizar(null);
+
+    const timer = setTimeout(() => terminar(null), 4000);
+
+    extractorVideo.onerror = () => terminar(null);
+    extractorVideo.onloadeddata = () => {
+        const dur = extractorVideo.duration;
+        const target = (dur && isFinite(dur)) ? Math.min(0.6, dur * 0.15) : 0.1;
+        if (target <= 0.05) {
+            capturarFrame();
+        } else {
+            extractorVideo.currentTime = target;
         }
     };
+    extractorVideo.onseeked = capturarFrame;
 
-    thumbVideo.src = tarea.mediaUrl;
+    extractorVideo.src = mediaUrl;
+    extractorVideo.load();
 }
 
 // ================================
-// CARGA DE GALERÍA Y SCROLL INFINITO
+// CARGA DE GALERÍA Y MINIATURAS RÁPIDAS
 // ================================
 function construirUrlMedia(item) {
     const trashFlag = item.esPapelera ? '&trash=1' : '';
     return `/media?file=${encodeURIComponent(item.rutaVirtual)}${trashFlag}`;
+}
+
+function construirUrlThumb(item) {
+    const trashFlag = item.esPapelera ? '&trash=1' : '';
+    return `/thumb?file=${encodeURIComponent(item.rutaVirtual)}${trashFlag}`;
+}
+
+function construirUrlUploadThumb(item) {
+    const trashFlag = item.esPapelera ? '&trash=1' : '';
+    return `/api/thumb?file=${encodeURIComponent(item.rutaVirtual)}${trashFlag}`;
 }
 
 async function cargarContenido(reiniciar = false) {
@@ -175,7 +202,7 @@ async function cargarContenido(reiniciar = false) {
         hayMas = Boolean(datos.hasMore);
         paginaActual++;
         sentinel.textContent = hayMas ? 'Desliza para cargar más...' : '';
-    } catch (e) {
+    } catch {
         sentinel.textContent = 'Error de conexión con el servidor';
     } finally {
         cargando = false;
@@ -197,14 +224,14 @@ function crearTarjeta(item) {
         return div;
     }
 
-    const urlMedia = construirUrlMedia(item);
     const esVideo = item.tipo === 'video';
+    const previewUrl = esVideo ? construirUrlThumb(item) : construirUrlMedia(item);
 
     const previewInterior = esVideo
-        ? `<img data-video-thumb="${urlMedia}" class="hidden" alt="">
+        ? `<img class="thumb-video" src="${previewUrl}" loading="lazy" decoding="async" alt="">
            <div class="play-overlay">▶</div>
            <span class="badge-tipo">VIDEO</span>`
-        : `<img src="${urlMedia}" loading="lazy" decoding="async" alt="">
+        : `<img src="${previewUrl}" loading="lazy" decoding="async" alt="">
            <span class="badge-tipo">IMG</span>`;
 
     const btnFavoritoHtml = !item.esPapelera
@@ -233,8 +260,13 @@ function crearTarjeta(item) {
     });
 
     if (esVideo) {
-        const thumbImg = div.querySelector('img[data-video-thumb]');
-        thumbObserver.observe(thumbImg);
+        const thumbImg = div.querySelector('.thumb-video');
+        thumbImg.addEventListener('load', () => {
+            thumbImg.classList.add('loaded');
+        }, { once: true });
+        thumbImg.addEventListener('error', () => {
+            encolarExtraccionCliente(thumbImg, item);
+        }, { once: true });
     }
 
     const btnFav = div.querySelector('.btn-card-fav');
@@ -248,22 +280,18 @@ function crearTarjeta(item) {
     const btnAccion = div.querySelector('.btn-card-action');
     btnAccion.addEventListener('click', async (e) => {
         e.stopPropagation();
-        if (item.esPapelera) {
-            await restaurarItem(item);
-        } else {
-            await moverItemAPapelera(item);
-        }
+        if (item.esPapelera) await restaurarItem(item);
+        else await moverItemAPapelera(item);
     });
 
     return div;
 }
 
-// Scroll infinito automático
 const scrollObserver = new IntersectionObserver((entries) => {
     if (entries[0].isIntersecting && hayMas && !cargando) {
         cargarContenido(false);
     }
-}, { root: mainScroll, rootMargin: '300px' });
+}, { root: mainScroll, rootMargin: '350px' });
 scrollObserver.observe(sentinel);
 
 // ================================
@@ -317,7 +345,7 @@ document.querySelector('.chips-bar').addEventListener('click', (e) => {
 });
 
 // ================================
-// FAVORITOS Y PAPELERA (SIN BORRADO)
+// FAVORITOS Y PAPELERA
 // ================================
 async function toggleFavoritoItem(item) {
     try {
@@ -333,10 +361,10 @@ async function toggleFavoritoItem(item) {
         actualizarContadores(data.favoritesCount, undefined);
         mostrarToast(data.esFavorito ? '★ Subido a favoritos' : 'Quitado de favoritos');
 
-        // Recargamos la cuadrícula para que los favoritos salgan arriba inmediatamente
         if (!visorAbierto) {
             await cargarContenido(true);
         } else {
+            cambiosEnVisor = true;
             sincronizarBotonesVisor();
         }
     } catch {
@@ -358,6 +386,7 @@ async function moverItemAPapelera(item) {
         mostrarToast('Movido a papelera');
 
         if (visorAbierto) {
+            cambiosEnVisor = true;
             quitarActualDePlaylistYAvanzar();
         } else {
             await cargarContenido(true);
@@ -381,6 +410,7 @@ async function restaurarItem(item) {
         mostrarToast('Devuelto a su carpeta original');
 
         if (visorAbierto) {
+            cambiosEnVisor = true;
             quitarActualDePlaylistYAvanzar();
         } else {
             await cargarContenido(true);
@@ -394,7 +424,6 @@ function quitarActualDePlaylistYAvanzar() {
     playlist.splice(indiceActual, 1);
     if (playlist.length === 0) {
         cerrarVisor();
-        cargarContenido(true);
         return;
     }
     if (indiceActual >= playlist.length) indiceActual = 0;
@@ -402,19 +431,39 @@ function quitarActualDePlaylistYAvanzar() {
 }
 
 // ================================
-// REPRODUCTOR PANTALLA COMPLETA + SWIPE + AUTO-PASAR
+// REPRODUCTOR EN BUCLE POR DEFECTO + AUTO-PASAR + SWIPE
 // ================================
-function actualizarBotonAutoNext() {
-    const btn = document.getElementById('btnAutoNext');
-    btn.classList.toggle('active', autoPasar);
+function sincronizarBotonesModoReproduccion() {
+    document.getElementById('btnLoop').classList.toggle('active', bucleActivo);
+    document.getElementById('btnAutoNext').classList.toggle('active', autoPasar);
+
+    const videoVivo = mediaTrack.querySelector('video');
+    if (videoVivo) {
+        videoVivo.loop = bucleActivo;
+    }
 }
-actualizarBotonAutoNext();
+sincronizarBotonesModoReproduccion();
+
+function toggleLoop() {
+    bucleActivo = !bucleActivo;
+    if (bucleActivo) {
+        autoPasar = false;
+        localStorage.setItem('fastmedia_autopasar_v2', '0');
+    }
+    localStorage.setItem('fastmedia_bucle', bucleActivo ? '1' : '0');
+    sincronizarBotonesModoReproduccion();
+    mostrarToast(bucleActivo ? '🔁 Bucle activado' : 'Bucle desactivado');
+}
 
 function toggleAutoNext() {
     autoPasar = !autoPasar;
-    localStorage.setItem('fastmedia_autopasar', autoPasar ? '1' : '0');
-    actualizarBotonAutoNext();
-    mostrarToast(autoPasar ? 'Auto-pasar activado' : 'Auto-pasar desactivado');
+    if (autoPasar) {
+        bucleActivo = false;
+        localStorage.setItem('fastmedia_bucle', '0');
+    }
+    localStorage.setItem('fastmedia_autopasar_v2', autoPasar ? '1' : '0');
+    sincronizarBotonesModoReproduccion();
+    mostrarToast(autoPasar ? '⏭ Auto-pasar activado' : 'Auto-pasar desactivado');
 }
 
 function toggleFitMode() {
@@ -427,7 +476,7 @@ function limpiarReproductorActivo() {
     if (vid) {
         vid.pause();
         vid.removeAttribute('src');
-        vid.load(); // Libera la conexión HTTP inmediatamente en Android/iOS
+        vid.load();
     }
     mediaTrack.innerHTML = '';
 }
@@ -435,7 +484,8 @@ function limpiarReproductorActivo() {
 function abrirVisor(index) {
     if (index < 0 || index >= playlist.length) return;
     visorAbierto = true;
-    abortarThumbActual(); // 100% del Wi-Fi dedicado al reproductor
+    cambiosEnVisor = false;
+    abortarExtractorCliente();
     viewer.classList.remove('hidden');
     mostrarEnVisor(index);
 }
@@ -444,7 +494,13 @@ function cerrarVisor() {
     visorAbierto = false;
     limpiarReproductorActivo();
     viewer.classList.add('hidden');
-    cargarContenido(true);
+
+    if (cambiosEnVisor) {
+        cambiosEnVisor = false;
+        cargarContenido(true);
+    } else {
+        procesarColaThumbs();
+    }
 }
 
 function mostrarEnVisor(index) {
@@ -452,7 +508,6 @@ function mostrarEnVisor(index) {
     const item = playlist[indiceActual];
     if (!item) return;
 
-    // Si estamos cerca del final de los cargados, pre-cargamos la siguiente página en silencio
     if (indiceActual >= playlist.length - 3 && hayMas && !cargando) {
         cargarContenido(false);
     }
@@ -473,9 +528,13 @@ function mostrarEnVisor(index) {
         video.autoplay = true;
         video.playsInline = true;
         video.preload = 'auto';
+        video.loop = bucleActivo;
 
         video.addEventListener('ended', () => {
-            if (autoPasar && playlist.length > 1) {
+            if (bucleActivo) {
+                video.currentTime = 0;
+                video.play().catch(() => {});
+            } else if (autoPasar && playlist.length > 1) {
                 cambiarMedia(1);
             }
         });
@@ -496,7 +555,9 @@ function sincronizarBotonesVisor() {
 
     const btnFav = document.getElementById('btnViewerFav');
     const btnTrash = document.getElementById('btnViewerTrash');
+    const esVideo = item.tipo === 'video';
 
+    document.getElementById('btnLoop').classList.toggle('hidden', !esVideo);
     btnFav.classList.toggle('hidden', Boolean(item.esPapelera));
     btnFav.classList.toggle('fav-on', Boolean(item.esFavorito));
     btnTrash.textContent = item.esPapelera ? '↩' : '🗑';
@@ -520,7 +581,7 @@ function accionPapeleraActual() {
     else moverItemAPapelera(item);
 }
 
-// Gestos táctiles para deslizar rápido en móvil (izquierda/derecha cambia, abajo cierra)
+// Gestos táctiles
 let touchStartX = 0;
 let touchStartY = 0;
 let swiping = false;
@@ -559,7 +620,6 @@ stage.addEventListener('touchend', (e) => {
     mediaTrack.style.transition = 'transform 0.18s ease-out';
     mediaTrack.style.transform = 'translateX(0)';
 
-    // Deslizar hacia la derecha pasa al siguiente rápido; hacia la izquierda vuelve al anterior
     if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy)) {
         if (dx > 0) cambiarMedia(1);
         else cambiarMedia(-1);
