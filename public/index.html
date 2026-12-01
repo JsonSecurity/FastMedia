@@ -2,223 +2,89 @@
 <html lang="es">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>FastMedia Local</title>
-    <style>
-        /* Diseño Base - Todo ocupa el 100% de la pantalla */
-        body { 
-            margin: 0; padding: 0; 
-            background: #0f0f0f; color: #fff; 
-            font-family: system-ui, -apple-system, sans-serif; 
-            display: flex; flex-direction: column; 
-            height: 100vh; overflow: hidden;
-        }
-
-        /* Header Fijo y estético */
-        header { 
-            background: #1a1a1a; 
-            padding: 15px 20px; 
-            box-shadow: 0 2px 10px rgba(0,0,0,0.5); 
-            display: flex; align-items: center; gap: 15px; 
-            flex-shrink: 0;
-            z-index: 10;
-        }
-        .logo-texto { font-size: 1.2rem; font-weight: 600; margin: 0; color: #bb86fc; }
-        .btn-volver { 
-            background: #333; color: white; border: none; 
-            padding: 8px 16px; border-radius: 4px; 
-            cursor: pointer; display: none; font-weight: bold;
-        }
-        .btn-volver:hover { background: #555; }
-
-        /* Contenedor desplazable (Aquí funciona el scroll infinito) */
-        main { 
-            flex-grow: 1; 
-            overflow-y: auto; 
-            padding: 20px; 
-        }
-
-        /* Galería Grid: Casillas dinámicas */
-        .grid-galeria { 
-            display: grid; 
-            grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); 
-            gap: 15px; 
-        }
-
-        /* Tarjetas de Videos / Carpetas */
-        .tarjeta { 
-            background: #222; border-radius: 8px; 
-            overflow: hidden; cursor: pointer; 
-            transition: transform 0.2s; 
-            display: flex; flex-direction: column;
-            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
-        }
-        .tarjeta:hover { transform: translateY(-4px); }
-
-        /* Contenedor de miniatura (16:9) */
-        .miniatura { 
-            width: 100%; aspect-ratio: 16/9; 
-            background: #111; 
-            display: flex; align-items: center; justify-content: center; 
-        }
-        /* El video estático funciona como foto */
-        .miniatura video { 
-            width: 100%; height: 100%; 
-            object-fit: cover; pointer-events: none; 
-        }
-        
-        /* Icono SVG elegante para carpetas */
-        .icono-carpeta { width: 50px; height: 50px; fill: #bb86fc; }
-
-        /* Nombre del archivo acortado */
-        .info { 
-            padding: 12px; font-size: 14px; 
-            white-space: nowrap; overflow: hidden; 
-            text-overflow: ellipsis; text-align: center; color: #ddd;
-        }
-
-        /* Botón de cargar más (ya no se desaparece porque está al fondo del main) */
-        .btn-cargar { 
-            display: block; width: 100%; max-width: 300px; 
-            margin: 30px auto; padding: 12px; 
-            background: #3700b3; color: white; border: none; 
-            border-radius: 6px; font-size: 16px; font-weight: bold; cursor: pointer; 
-        }
-        .btn-cargar:disabled { background: #333; color: #777; cursor: not-allowed; }
-
-        /* Modal / Reproductor de Cine */
-        #modal-cine { 
-            display: none; position: fixed; top: 0; left: 0; 
-            width: 100vw; height: 100vh; 
-            background: rgba(0,0,0,0.95); z-index: 100; 
-            flex-direction: column; align-items: center; justify-content: center; 
-        }
-        #reproductor { width: 90%; max-width: 1000px; max-height: 80vh; border-radius: 8px; background: #000; }
-        .btn-cerrar { 
-            position: absolute; top: 20px; right: 20px; 
-            background: transparent; color: white; border: 2px solid white; 
-            padding: 8px 16px; border-radius: 4px; cursor: pointer; font-weight: bold;
-        }
-        .btn-cerrar:hover { background: white; color: black; }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>FastMedia</title>
+    <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 
-    <header>
-        <button id="btn-volver" class="btn-volver" onclick="irAtras()">← Atrás</button>
-        <div class="logo-texto">FastMedia Gallery</div>
+    <header class="topbar">
+        <div class="topbar-main">
+            <button id="btnVolver" class="btn-icon hidden" onclick="irAtras()" title="Atrás">
+                ←
+            </button>
+            <div class="brand-wrap">
+                <h1 class="logo-texto">FastMedia</h1>
+                <span id="rutaTexto" class="ruta-sub">Inicio</span>
+            </div>
+            <button class="btn-purple-soft" onclick="abrirModalQr()" title="Ver QR e IP local">
+                <span>QR</span>
+            </button>
+        </div>
+
+        <nav class="chips-bar">
+            <button class="chip active" data-mode="normal" data-type="all">Todo</button>
+            <button class="chip" data-mode="favorites" data-type="all">
+                ★ Favoritos <em id="favBadge">0</em>
+            </button>
+            <button class="chip" data-mode="normal" data-type="video">Videos</button>
+            <button class="chip" data-mode="normal" data-type="image">Imágenes</button>
+            <button class="chip" data-mode="trash" data-type="all">
+                Papelera <em id="trashBadge">0</em>
+            </button>
+        </nav>
     </header>
 
-    <main>
+    <main id="mainScroll">
         <div id="grid" class="grid-galeria"></div>
-        <button id="btn-cargar" class="btn-cargar" onclick="cargarContenido()">Cargar más</button>
+        <div id="scrollSentinel" class="estado-lista">Cargando...</div>
     </main>
 
-    <div id="modal-cine">
-        <button class="btn-cerrar" onclick="cerrarCine()">X Cerrar</button>
-        <video id="reproductor" controls preload="metadata"></video>
+    <!-- Reproductor / Visor Pantalla Completa con Swipe y Auto-pasar -->
+    <div id="viewer" class="viewer hidden">
+        <div class="viewer-topbar">
+            <button class="viewer-btn" onclick="cerrarVisor()" title="Cerrar">✕</button>
+            <div class="viewer-title-wrap">
+                <span id="viewerCounter" class="viewer-counter">1 / 1</span>
+                <span id="viewerTitle" class="viewer-title"></span>
+            </div>
+            <div class="viewer-actions">
+                <button id="btnAutoNext" class="viewer-pill active" onclick="toggleAutoNext()" title="Pasar automáticamente al siguiente video">
+                    Auto ⏭
+                </button>
+                <button id="btnFitMode" class="viewer-btn" onclick="toggleFitMode()" title="Ajustar / Rellenar pantalla">
+                    ⛶
+                </button>
+                <button id="btnViewerFav" class="viewer-btn" onclick="accionFavoritoActual()" title="Favorito">
+                    ♥
+                </button>
+                <button id="btnViewerTrash" class="viewer-btn" onclick="accionPapeleraActual()" title="Mover a papelera / Devolver">
+                    🗑
+                </button>
+            </div>
+        </div>
+
+        <div id="viewerStage" class="viewer-stage">
+            <button class="nav-arrow left" onclick="cambiarMedia(-1)" aria-label="Anterior">‹</button>
+            <div id="mediaTrack" class="media-track"></div>
+            <button class="nav-arrow right" onclick="cambiarMedia(1)" aria-label="Siguiente">›</button>
+            <div id="swipeHint" class="swipe-hint hidden"></div>
+        </div>
     </div>
 
-    <script>
-let rutaActual = "";
-        let paginaActual = 1;
-        let historialRutas = [];
+    <!-- Modal QR Red Local -->
+    <div id="qrModal" class="modal-backdrop hidden" onclick="cerrarModalQr(event)">
+        <div class="qr-card">
+            <h3>Conectar otro móvil</h3>
+            <p>Asegúrate de estar en la misma red Wi-Fi y escanea el QR:</p>
+            <div id="qrContainer" class="qr-box"></div>
+            <div id="ipList" class="ip-list"></div>
+            <button class="btn-purple" onclick="cerrarModalQr()">Listo</button>
+        </div>
+    </div>
 
-        const svgCarpeta = `<svg viewBox="0 0 24 24" class="icono-carpeta"><path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg>`;
-        
-        // Nuevo icono para los videos en lugar de cargar la miniatura real
-        const svgVideo = `<svg viewBox="0 0 24 24" class="icono-carpeta" style="fill:#03dac6;"><path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/></svg>`;
+    <div id="toast" class="toast hidden"></div>
 
-        async function cargarContenido(reiniciar = false) {
-            const btn = document.getElementById('btn-cargar');
-            if (reiniciar) {
-                paginaActual = 1;
-                document.getElementById('grid').innerHTML = "";
-            }
-            
-            btn.innerText = "Cargando...";
-            btn.disabled = true;
-
-            try {
-                const url = '/api/explorar?dir=' + encodeURIComponent(rutaActual) + '&page=' + paginaActual;
-                const respuesta = await fetch(url);
-                const datos = await respuesta.json();
-                
-                if(datos.items.length === 0) {
-                    btn.innerText = "Fin del contenido";
-                    return;
-                }
-
-                const grid = document.getElementById('grid');
-                
-                datos.items.forEach(item => {
-                    const div = document.createElement('div');
-                    div.className = 'tarjeta';
-                    
-                    if (item.tipo === 'carpeta') {
-                        div.onclick = () => entrarCarpeta(item.rutaVirtual);
-                        div.innerHTML = `
-                            <div class="miniatura">${svgCarpeta}</div>
-                            <div class="info">${item.nombre}</div>
-                        `;
-                    } else {
-                        // AQUÍ ESTÁ EL CAMBIO: Ya no usamos <video preload>, solo mostramos el ícono SVG
-                        div.onclick = () => abrirCine('/stream?video=' + encodeURIComponent(item.rutaVirtual));
-                        div.innerHTML = `
-                            <div class="miniatura">${svgVideo}</div>
-                            <div class="info" title="${item.nombre}">${item.nombre}</div>
-                        `;
-                    }
-                    grid.appendChild(div);
-                });
-                
-                paginaActual++;
-                btn.innerText = "Cargar más";
-                btn.disabled = false;
-                actualizarBotonAtras();
-
-            } catch (err) {
-                btn.innerText = "Error al cargar";
-            }
-        }
-// (El resto de las funciones irAtras, abrirCine, etc. se mantienen igual)
-
-        function entrarCarpeta(nuevaRuta) {
-            historialRutas.push(rutaActual);
-            rutaActual = nuevaRuta;
-            cargarContenido(true);
-        }
-
-        function irAtras() {
-            if (historialRutas.length > 0) {
-                rutaActual = historialRutas.pop();
-                cargarContenido(true);
-            }
-        }
-
-        function actualizarBotonAtras() {
-            const btn = document.getElementById('btn-volver');
-            btn.style.display = rutaActual === "" ? "none" : "block";
-        }
-
-        function abrirCine(urlVideo) {
-            const modal = document.getElementById('modal-cine');
-            const reproductor = document.getElementById('reproductor');
-            reproductor.src = urlVideo;
-            modal.style.display = 'flex';
-            reproductor.play();
-        }
-
-        function cerrarCine() {
-            const modal = document.getElementById('modal-cine');
-            const reproductor = document.getElementById('reproductor');
-            reproductor.pause();
-            reproductor.src = "";
-            modal.style.display = 'none';
-        }
-
-        // Carga inicial
-        cargarContenido(true);
-    </script>
+    <script src="/app.js"></script>
 </body>
 </html>
