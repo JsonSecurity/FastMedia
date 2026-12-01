@@ -40,7 +40,7 @@
         <div id="scrollSentinel" class="estado-lista">Cargando...</div>
     </main>
 
-    <!-- Reproductor / Visor Pantalla Completa con Swipe y Auto-pasar -->
+    <!-- Reproductor Pantalla Completa -->
     <div id="viewer" class="viewer hidden">
         <div class="viewer-topbar">
             <button class="viewer-btn" onclick="cerrarVisor()" title="Cerrar">✕</button>
@@ -49,8 +49,11 @@
                 <span id="viewerTitle" class="viewer-title"></span>
             </div>
             <div class="viewer-actions">
-                <button id="btnAutoNext" class="viewer-pill active" onclick="toggleAutoNext()" title="Pasar automáticamente al siguiente video">
-                    Auto ⏭
+                <button id="btnLoop" class="viewer-pill active" onclick="toggleLoop()" title="Repetir video en bucle">
+                    🔁 Bucle
+                </button>
+                <button id="btnAutoNext" class="viewer-pill" onclick="toggleAutoNext()" title="Pasar automáticamente al siguiente">
+                    ⏭ Auto
                 </button>
                 <button id="btnFitMode" class="viewer-btn" onclick="toggleFitMode()" title="Ajustar / Rellenar pantalla">
                     ⛶
@@ -72,7 +75,7 @@
         </div>
     </div>
 
-    <!-- Modal QR Red Local -->
+    <!-- Modal QR -->
     <div id="qrModal" class="modal-backdrop hidden" onclick="cerrarModalQr(event)">
         <div class="qr-card">
             <h3>Conectar otro móvil</h3>
