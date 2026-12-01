@@ -8,9 +8,7 @@ const mediaManager = require('./mediaManager');
 let QRCode = null;
 try {
     QRCode = require('qrcode');
-} catch {
-    // Si aún no se ejecutó npm install qrcode, el servidor arranca igual sin caerse
-}
+} catch {}
 
 const config = mediaManager.cargarConfiguracion();
 const PORT = config.puerto || 8000;
@@ -26,7 +24,6 @@ const STATIC_MIME = {
 
 let cachedNetworkInfo = { urls: [], primaryUrl: `http://localhost:${PORT}`, qrSvg: '' };
 
-// Respaldo UDP: obtiene la IP Wi-Fi/Hotspot sin enviar paquetes (ideal para Termux en Android 11+)
 function detectarIpPorRutaUdp(targetHost) {
     return new Promise((resolve) => {
         const socket = dgram.createSocket('udp4');
@@ -51,35 +48,26 @@ async function obtenerIpsRedLocal() {
 
     try {
         const nets = os.networkInterfaces();
-        for (const [nombre, lista] of Object.entries(nets)) {
+        for (const lista of Object.values(nets)) {
             if (!lista) continue;
             for (const net of lista) {
                 const esIpv4 = net.family === 'IPv4' || net.family === 4;
                 if (esIpv4 && !net.internal && !net.address.startsWith('169.254.')) {
-                    // Priorizar Wi-Fi / LAN (wlan, eth, en, ap)
-                    if (/wlan|wi-?fi|eth|en\d|ap\d|rndis/i.test(nombre)) {
-                        ips. newSetFirst ? null : ips.add(net.address);
-                    } else {
-                        ips.add(net.address);
-                    }
+                    ips.add(net.address);
                 }
             }
         }
-    } catch {
-        // Android 11+ en Termux puede lanzar EACCES aquí; usamos el respaldo UDP abajo
-    }
+    } catch {}
 
     for (const probe of ['192.168.1.1', '192.168.43.1', '8.8.8.8', '10.0.0.1']) {
         const ip = await detectarIpPorRutaUdp(probe);
         if (ip) ips.add(ip);
     }
 
-    const ordenadas = [...ips].sort((a, b) => {
+    return [...ips].sort((a, b) => {
         const score = (ip) => ip.startsWith('192.168.') ? 0 : ip.startsWith('10.') ? 1 : 2;
         return score(a) - score(b);
     });
-
-    return ordenadas;
 }
 
 function leerJsonBody(req) {
@@ -96,6 +84,23 @@ function leerJsonBody(req) {
                 reject(e);
             }
         });
+        req.on('error', reject);
+    });
+}
+
+function leerBinaryBody(req, maxBytes = 600 * 1024) {
+    return new Promise((resolve, reject) => {
+        const chunks = [];
+        let total = 0;
+        req.on('data', chunk => {
+            total += chunk.length;
+            if (total > maxBytes) {
+                req.destroy();
+                return reject(new Error(' Miniatura demasiado grande'));
+            }
+            chunks.push(chunk);
+        });
+        req.on('end', () => resolve(Buffer.concat(chunks)));
         req.on('error', reject);
     });
 }
@@ -121,12 +126,10 @@ const server = http.createServer(async (req, res) => {
     const pathname = parsedUrl.pathname;
 
     try {
-        // Archivos estáticos
         if (pathname === '/' || pathname === '/index.html') return servirEstatico(res, 'index.html');
         if (pathname === '/style.css') return servirEstatico(res, 'style.css');
         if (pathname === '/app.js') return servirEstatico(res, 'app.js');
 
-        // Info de red + QR SVG
         if (pathname === '/api/info' && req.method === 'GET') {
             const contadores = await mediaManager.obtenerResumenContadores(config);
             return responderJson(res, 200, {
@@ -135,7 +138,6 @@ const server = http.createServer(async (req, res) => {
             });
         }
 
-        // Explorador / Favoritos / Papelera
         if (pathname === '/api/explorar' && req.method === 'GET') {
             const dir = parsedUrl.searchParams.get('dir') || '';
             const page = Math.max(1, parseInt(parsedUrl.searchParams.get('page'), 10) || 1);
@@ -153,28 +155,40 @@ const server = http.createServer(async (req, res) => {
             return responderJson(res, 200, resultado);
         }
 
-        // Marcar / quitar favorito
         if (pathname === '/api/favorito' && req.method === 'POST') {
             const body = await leerJsonBody(req);
             const data = await mediaManager.toggleFavorito(config, body.rutaVirtual);
             return responderJson(res, 200, data);
         }
 
-        // Mover a papelera (sin borrar nada)
         if (pathname === '/api/trash/mover' && req.method === 'POST') {
             const body = await leerJsonBody(req);
             const data = await mediaManager.moverAPapelera(config, body.rutaVirtual);
             return responderJson(res, 200, data);
         }
 
-        // Devolver desde papelera a su carpeta original
         if (pathname === '/api/trash/restaurar' && req.method === 'POST') {
             const body = await leerJsonBody(req);
             const data = await mediaManager.restaurarDePapelera(config, body.trashId);
             return responderJson(res, 200, data);
         }
 
-        // Streaming rápido de videos e imágenes
+        // Servir miniatura rápida desde caché / FFmpeg
+        if (pathname === '/thumb' && req.method === 'GET') {
+            const fileParam = parsedUrl.searchParams.get('file');
+            const isTrash = parsedUrl.searchParams.get('trash') === '1';
+            return await mediaManager.servirMiniatura(config, fileParam, isTrash, req, res);
+        }
+
+        // Guardar miniatura generada por el navegador en el caché del servidor
+        if (pathname === '/api/thumb' && req.method === 'POST') {
+            const fileParam = parsedUrl.searchParams.get('file');
+            const isTrash = parsedUrl.searchParams.get('trash') === '1';
+            const buffer = await leerBinaryBody(req);
+            const ok = await mediaManager.guardarMiniaturaCliente(config, fileParam, isTrash, buffer);
+            return responderJson(res, ok ? 200 : 400, { ok });
+        }
+
         if ((pathname === '/media' || pathname === '/stream') && req.method === 'GET') {
             const fileParam = parsedUrl.searchParams.get('file') || parsedUrl.searchParams.get('video');
             const isTrash = parsedUrl.searchParams.get('trash') === '1';
@@ -188,7 +202,6 @@ const server = http.createServer(async (req, res) => {
     }
 });
 
-// Mantener conexiones vivas para que el móvil no renegocie TCP al adelantar videos
 server.keepAliveTimeout = 65000;
 server.headersTimeout = 66000;
 
@@ -210,19 +223,18 @@ server.listen(PORT, HOST, async () => {
 
     console.log('\n================================================');
     console.log('  FastMedia listo');
-    console.log(`  Local:     http://localhost:${PORT}`);
+    console.log(`  Local:      http://localhost:${PORT}`);
     if (urls.length > 0) {
-        urls.forEach(u => console.log(`  Red Wi-Fi: ${u}`));
-    } else {
-        console.log('  Red Wi-Fi: No detectada (verifica conexión Wi-Fi/Hotspot)');
+        urls.forEach(u => console.log(`  Red Wi-Fi:  ${u}`));
     }
+    setTimeout(() => {
+        console.log(`  Miniaturas: ${mediaManager.tieneFfmpeg() ? 'FFmpeg Turbo activo' : 'Modo navegador + caché en disco'}`);
+    }, 350);
     console.log('================================================\n');
 
     if (QRCode && urls.length > 0) {
         const qrTerminal = await QRCode.toString(primaryUrl, { type: 'terminal', small: true });
         console.log('Escanea este QR con tu móvil para entrar directo:\n');
         console.log(qrTerminal);
-    } else if (!QRCode) {
-        console.log('[Tip] Ejecuta "npm install" para mostrar el código QR aquí en la terminal.\n');
     }
 });
