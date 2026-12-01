@@ -1,10 +1,14 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const crypto = require('crypto');
 const { pipeline } = require('stream');
+const { execFile } = require('child_process');
 
 const STATE_FILE = path.join(__dirname, '.fastmedia-state.json');
-const STREAM_CHUNK_SIZE = 512 * 1024; // 512 KB para streaming fluido en red local
+const THUMBS_DIR = path.join(__dirname, '.thumbs_cache');
+const STREAM_CHUNK_SIZE = 512 * 1024;
+const MAX_FFMPEG_WORKERS = 2;
 
 const VIDEO_EXTS = new Set(['.mp4', '.mkv', '.webm', '.mov', '.m4v']);
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif']);
@@ -23,7 +27,17 @@ const MIME_TYPES = {
     '.avif': 'image/avif'
 };
 
-// Estado en memoria sincronizado con disco (Favoritos + Papelera sin borrado)
+fs.mkdirSync(THUMBS_DIR, { recursive: true });
+
+let ffmpegDisponible = false;
+execFile('ffmpeg', ['-version'], { timeout: 3000 }, (err) => {
+    ffmpegDisponible = !err;
+});
+
+function tieneFfmpeg() {
+    return ffmpegDisponible;
+}
+
 let state = { favorites: [], trash: {} };
 
 function cargarEstadoInicial() {
@@ -34,7 +48,7 @@ function cargarEstadoInicial() {
             state.trash = raw.trash && typeof raw.trash === 'object' ? raw.trash : {};
         }
     } catch (e) {
-        console.error('[!] Error leyendo estado inicial, iniciando limpio:', e.message);
+        console.error('[!] Error leyendo estado inicial:', e.message);
     }
 }
 cargarEstadoInicial();
@@ -98,8 +112,6 @@ function resolverRutaDetalles(config, rutaVirtual) {
     const fullPath = path.resolve(rootPath, subPath);
 
     if (!esSubrutaSegura(rootPath, fullPath)) return null;
-
-    // Bloquear acceso directo a la carpeta oculta .trash desde rutas normales
     if (partes.slice(1).some(p => p === '.trash')) return null;
 
     return {
@@ -123,7 +135,6 @@ async function explorarDirectorio(config, rutaVirtual, pagina, itemsPorPag, tipo
     const favSet = new Set(state.favorites);
     let rutaEfectiva = rutaVirtual || '';
 
-    // Si solo hay 1 carpeta configurada en config.json, entramos directo sin clic extra
     if (!rutaEfectiva && config.carpetas_de_videos.length === 1) {
         rutaEfectiva = '0';
     }
@@ -161,7 +172,7 @@ async function explorarDirectorio(config, rutaVirtual, pagina, itemsPorPag, tipo
     }
 
     const promesas = dirents.map(async (dirent) => {
-        if (dirent.name.startsWith('.')) return null; // Ocultar .trash y ocultos
+        if (dirent.name.startsWith('.')) return null;
 
         const itemFullPath = path.join(info.fullPath, dirent.name);
         const itemVirtual = `${info.rutaVirtual}/${dirent.name}`;
@@ -202,7 +213,6 @@ async function explorarDirectorio(config, rutaVirtual, pagina, itemsPorPag, tipo
 
     const todos = (await Promise.all(promesas)).filter(Boolean);
 
-    // Orden: 1° Favoritos arriba, 2° Carpetas, 3° Más recientes primero
     todos.sort((a, b) => {
         if (a.esFavorito !== b.esFavorito) return a.esFavorito ? -1 : 1;
         if (a.tipo === 'carpeta' && b.tipo !== 'carpeta') return -1;
@@ -234,12 +244,8 @@ async function listarFavoritos(config, pagina, itemsPorPag, tipoFiltro = 'all') 
         if (!info) continue;
         try {
             const stat = await fsp.stat(info.fullPath);
-            if (stat.isFile()) {
-                rutasExistentes.add(info.rutaVirtual);
-            }
-        } catch {
-            // Si fue movido fuera de la app, no mostrar roto
-        }
+            if (stat.isFile()) rutasExistentes.add(info.rutaVirtual);
+        } catch {}
     }
 
     for (const rv of rutas) {
@@ -284,9 +290,7 @@ async function contarPapelera(config) {
             for (const f of files) {
                 if (detectarTipoArchivo(f)) total++;
             }
-        } catch {
-            // Aún no existe .trash en esta raíz
-        }
+        } catch {}
     }
     return total;
 }
@@ -328,9 +332,7 @@ async function listarPapelera(config, pagina, itemsPorPag, tipoFiltro = 'all') {
                     tamano: stat.size,
                     fecha: meta ? meta.trashedAt : stat.mtimeMs
                 });
-            } catch {
-                // Ignorar errores de lectura aislados
-            }
+            } catch {}
         }
     }
 
@@ -350,9 +352,7 @@ async function listarPapelera(config, pagina, itemsPorPag, tipoFiltro = 'all') {
 
 async function toggleFavorito(config, rutaVirtual) {
     const info = resolverRutaDetalles(config, rutaVirtual);
-    if (!info || !info.subPath) {
-        throw new Error('Ruta inválida');
-    }
+    if (!info || !info.subPath) throw new Error('Ruta inválida');
 
     const idx = state.favorites.indexOf(info.rutaVirtual);
     let esFavorito;
@@ -385,17 +385,12 @@ async function resolverDestinoUnico(dir, nombreOriginal) {
     }
 }
 
-// Mueve a .trash sin eliminar jamás ningún archivo
 async function moverAPapelera(config, rutaVirtual) {
     const info = resolverRutaDetalles(config, rutaVirtual);
-    if (!info || !info.subPath) {
-        throw new Error('Archivo inválido');
-    }
+    if (!info || !info.subPath) throw new Error('Archivo inválido');
 
     const stat = await fsp.stat(info.fullPath);
-    if (!stat.isFile()) {
-        throw new Error('Solo se pueden mover archivos multimedia a la papelera');
-    }
+    if (!stat.isFile()) throw new Error('Solo se pueden mover archivos multimedia');
 
     const trashDir = path.join(info.rootPath, '.trash');
     await fsp.mkdir(trashDir, { recursive: true });
@@ -408,9 +403,7 @@ async function moverAPapelera(config, rutaVirtual) {
 
     const favIdx = state.favorites.indexOf(info.rutaVirtual);
     const wasFavorite = favIdx >= 0;
-    if (wasFavorite) {
-        state.favorites.splice(favIdx, 1);
-    }
+    if (wasFavorite) state.favorites.splice(favIdx, 1);
 
     const trashId = `${info.rootIndex}::${trashFileName}`;
     state.trash[trashId] = {
@@ -427,7 +420,6 @@ async function moverAPapelera(config, rutaVirtual) {
     return { ok: true, ...contadores };
 }
 
-// Devuelve el archivo desde .trash a su carpeta original sin sobrescribir nada
 async function restaurarDePapelera(config, trashId) {
     if (!trashId || !String(trashId).includes('::')) {
         throw new Error('Identificador de papelera inválido');
@@ -443,7 +435,6 @@ async function restaurarDePapelera(config, trashId) {
 
     const rootPath = config.carpetas_de_videos[rootIndex];
     const sourceTrashPath = path.join(rootPath, '.trash', trashFileName);
-
     await fsp.access(sourceTrashPath);
 
     const meta = state.trash[trashId];
@@ -494,6 +485,167 @@ function resolverArchivoParaStream(config, fileParam, isTrash) {
     return info ? info.fullPath : null;
 }
 
+// ================================
+// MINIATURAS RÁPIDAS CON CACHÉ EN DISCO
+// ================================
+function obtenerRutaCacheMiniatura(stat) {
+    // Clave basada en tamaño + fecha de modificación (se mantiene incluso si va y vuelve de .trash)
+    const hash = crypto
+        .createHash('sha1')
+        .update(`${stat.size}-${Math.floor(stat.mtimeMs)}`)
+        .digest('hex');
+    return path.join(THUMBS_DIR, `${hash}.jpg`);
+}
+
+let workersActivos = 0;
+const colaFfmpeg = [];
+const promesasThumbEnCurso = new Map();
+
+function encolarTareaFfmpeg(fn) {
+    return new Promise((resolve, reject) => {
+        colaFfmpeg.push({ fn, resolve, reject });
+        procesarColaFfmpeg();
+    });
+}
+
+function procesarColaFfmpeg() {
+    while (workersActivos < MAX_FFMPEG_WORKERS && colaFfmpeg.length > 0) {
+        const tarea = colaFfmpeg.shift();
+        workersActivos++;
+        tarea.fn()
+            .then(tarea.resolve, tarea.reject)
+            .finally(() => {
+                workersActivos--;
+                procesarColaFfmpeg();
+            });
+    }
+}
+
+function extraerFotogramaFfmpeg(videoPath, tempPath, segundo) {
+    return new Promise((resolve) => {
+        const args = [
+            '-hide_banner',
+            '-loglevel', 'error',
+            '-ss', String(segundo),
+            '-i', videoPath,
+            '-frames:v', '1',
+            '-vf', 'scale=360:-2',
+            '-q:v', '6',
+            '-y',
+            tempPath
+        ];
+        execFile('ffmpeg', args, { timeout: 8000 }, async (err) => {
+            if (err) return resolve(false);
+            try {
+                const st = await fsp.stat(tempPath);
+                resolve(st.size > 0);
+            } catch {
+                resolve(false);
+            }
+        });
+    });
+}
+
+function generarMiniaturaConDeduplicacion(videoPath, thumbPath) {
+    if (promesasThumbEnCurso.has(thumbPath)) {
+        return promesasThumbEnCurso.get(thumbPath);
+    }
+
+    const promesa = encolarTareaFfmpeg(async () => {
+        try {
+            await fsp.access(thumbPath);
+            return true;
+        } catch {}
+
+        const tempPath = `${thumbPath}.${process.pid}.${Date.now()}.tmp.jpg`;
+        let ok = await extraerFotogramaFfmpeg(videoPath, tempPath, 0.5);
+        if (!ok) {
+            ok = await extraerFotogramaFfmpeg(videoPath, tempPath, 0);
+        }
+
+        if (ok) {
+            await fsp.rename(tempPath, thumbPath);
+            return true;
+        }
+        return false;
+    }).finally(() => {
+        promesasThumbEnCurso.delete(thumbPath);
+    });
+
+    promesasThumbEnCurso.set(thumbPath, promesa);
+    return promesa;
+}
+
+async function servirMiniatura(config, fileParam, isTrash, req, res) {
+    const filePath = resolverArchivoParaStream(config, fileParam, isTrash);
+    if (!filePath) {
+        res.writeHead(404);
+        return res.end();
+    }
+
+    let stat;
+    try {
+        stat = await fsp.stat(filePath);
+        if (!stat.isFile()) throw new Error('No es archivo');
+    } catch {
+        res.writeHead(404);
+        return res.end();
+    }
+
+    const thumbPath = obtenerRutaCacheMiniatura(stat);
+
+    const enviarThumb = async () => {
+        const thumbStat = await fsp.stat(thumbPath);
+        const etag = `"t-${thumbStat.size}"`;
+        if (req.headers['if-none-match'] === etag) {
+            res.writeHead(304);
+            return res.end();
+        }
+        res.writeHead(200, {
+            'Content-Type': 'image/jpeg',
+            'Content-Length': thumbStat.size,
+            'ETag': etag,
+            'Cache-Control': 'public, max-age=31536000, immutable'
+        });
+        pipeline(fs.createReadStream(thumbPath), res, () => {});
+    };
+
+    // 1. Si ya está en caché en disco, se entrega en ~1-2 ms
+    try {
+        await fsp.access(thumbPath);
+        return await enviarThumb();
+    } catch {}
+
+    // 2. Si hay FFmpeg instalado, generarla al vuelo y guardarla en caché
+    if (ffmpegDisponible) {
+        const generado = await generarMiniaturaConDeduplicacion(filePath, thumbPath);
+        if (generado) {
+            return await enviarThumb();
+        }
+    }
+
+    // 3. Sin FFmpeg: el navegador generará la miniatura y la subirá al caché
+    res.writeHead(404);
+    res.end();
+}
+
+async function guardarMiniaturaCliente(config, fileParam, isTrash, buffer) {
+    if (!buffer || buffer.length < 300 || buffer.length > 600 * 1024) return false;
+    const filePath = resolverArchivoParaStream(config, fileParam, isTrash);
+    if (!filePath) return false;
+
+    const stat = await fsp.stat(filePath);
+    const thumbPath = obtenerRutaCacheMiniatura(stat);
+    const tempPath = `${thumbPath}.${Date.now()}.client.jpg`;
+
+    await fsp.writeFile(tempPath, buffer);
+    await fsp.rename(tempPath, thumbPath);
+    return true;
+}
+
+// ================================
+// STREAMING MULTIMEDIA
+// ================================
 async function hacerStreaming(config, fileParam, isTrash, req, res) {
     const filePath = resolverArchivoParaStream(config, fileParam, isTrash);
     if (!filePath) {
@@ -510,7 +662,6 @@ async function hacerStreaming(config, fileParam, isTrash, req, res) {
         return res.end('No encontrado');
     }
 
-    // Desactivar algoritmo de Nagle para respuesta inmediata en Wi-Fi al adelantar/deslizar
     if (req.socket) {
         req.socket.setNoDelay(true);
     }
@@ -569,6 +720,7 @@ async function hacerStreaming(config, fileParam, isTrash, req, res) {
 
 module.exports = {
     cargarConfiguracion,
+    tieneFfmpeg,
     explorarDirectorio,
     listarFavoritos,
     listarPapelera,
@@ -576,5 +728,7 @@ module.exports = {
     moverAPapelera,
     restaurarDePapelera,
     obtenerResumenContadores,
+    servirMiniatura,
+    guardarMiniaturaCliente,
     hacerStreaming
 };
