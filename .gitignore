@@ -1,0 +1,4 @@
+node_modules/
+.thumbs_cache/
+.fastmedia-state.json
+config.json
